@@ -266,13 +266,12 @@ end
 
 -- =========================================================
 -- SELF-CONTAINED WALKSPEED CONTROLLER
--- Persists across respawns and survives game-side re-application
 -- =========================================================
 local WalkSpeed = {
-	Enabled = true,       -- master switch
-	Boosted = false,      -- fast toggle state
-	BaseValue = 16,       -- normal speed (slider)
-	BoostValue = 100,     -- fast speed (toggle button)
+	Enabled = true,
+	Boosted = false,
+	BaseValue = 16,
+	BoostValue = 100,
 	Connection = nil,
 }
 
@@ -282,7 +281,6 @@ function WalkSpeed.Apply()
 	if not humanoid then return end
 
 	if not WalkSpeed.Enabled then
-		-- Leave it alone / restore base
 		humanoid.WalkSpeed = WalkSpeed.BaseValue
 		return
 	end
@@ -294,7 +292,6 @@ function WalkSpeed.SetEnabled(state: boolean)
 	WalkSpeed.Enabled = state
 	WalkSpeed.Apply()
 
-	-- Turn off any existing enforcement loop
 	if WalkSpeed.Connection then
 		WalkSpeed.Connection:Disconnect()
 		WalkSpeed.Connection = nil
@@ -302,7 +299,6 @@ function WalkSpeed.SetEnabled(state: boolean)
 
 	if not state then return end
 
-	-- Re-enforce every frame (games sometimes reset WalkSpeed after effects)
 	WalkSpeed.Connection = RunService.Stepped:Connect(function()
 		if not WalkSpeed.Enabled then return end
 		local character = LocalPlayer.Character
@@ -333,18 +329,97 @@ function WalkSpeed.ToggleBoost()
 	return WalkSpeed.Boosted
 end
 
--- Start enforcement loop immediately
 WalkSpeed.SetEnabled(true)
 
 -- =========================================================
--- Respawn handling — reapply everything
+-- TP TOUCH CONTROLLER
+-- Tap / click anywhere in the world to teleport there
+-- =========================================================
+local TPTouch = {
+	Enabled = false,
+	MaxDistance = 10000,   -- raycast max range
+	OffsetUp = 3,          -- lift the player slightly so they don't clip
+	Connections = {},
+}
+
+local function teleportTo(worldPos: Vector3)
+	local character = LocalPlayer.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not hrp then return false end
+
+	-- Safety distance check
+	if (worldPos - hrp.Position).Magnitude > TPTouch.MaxDistance then
+		return false
+	end
+
+	-- Cancel any flight platform stand issue
+	if humanoid and humanoid.PlatformStand then
+		humanoid.PlatformStand = false
+		Fly.SetEnabled(false)
+	end
+
+	hrp.CFrame = CFrame.new(worldPos + Vector3.new(0, TPTouch.OffsetUp, 0))
+	return true
+end
+
+local function disconnectTPTouch()
+	for _, c in ipairs(TPTouch.Connections) do
+		if c then c:Disconnect() end
+	end
+	TPTouch.Connections = {}
+end
+
+function TPTouch.SetEnabled(state: boolean)
+	TPTouch.Enabled = state
+	disconnectTPTouch()
+
+	if not state then return end
+
+	-- MOUSE (PC): raycast from camera through cursor
+	table.insert(TPTouch.Connections, UserInputService.InputBegan:Connect(function(input, gp)
+		if gp or not TPTouch.Enabled then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+
+		local camera = workspace.CurrentCamera
+		local character = LocalPlayer.Character
+		if not camera or not character then return end
+
+		local mouseLoc = UserInputService:GetMouseLocation()
+		local unitRay = camera:ScreenPointToRay(mouseLoc.X, mouseLoc.Y)
+
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { character }
+		params.IgnoreWater = false
+
+		local result = workspace:Raycast(unitRay.Origin, unitRay.Direction * TPTouch.MaxDistance, params)
+		if result and result.Instance then
+			-- Push slightly off the surface along its normal so we don't clip in
+			teleportTo(result.Position + result.Normal * 2.5)
+		end
+	end))
+
+	-- TOUCH (mobile): built-in world raycast for taps
+	table.insert(TPTouch.Connections, UserInputService.TouchTapInWorld:Connect(function(position, gp)
+		if gp or not TPTouch.Enabled then return end
+		teleportTo(position)
+	end))
+end
+
+function TPTouch.Toggle()
+	TPTouch.SetEnabled(not TPTouch.Enabled)
+	return TPTouch.Enabled
+end
+
+-- =========================================================
+-- Respawn handling
 -- =========================================================
 LocalPlayer.CharacterAdded:Connect(function()
 	Fly.SetEnabled(false)
 	if Noclip.Enabled then
 		Noclip.SetEnabled(true)
 	end
-	-- WalkSpeed re-applies via its Stepped loop, but do it once too for immediate effect
 	task.wait(0.1)
 	WalkSpeed.Apply()
 end)
@@ -391,6 +466,21 @@ MainTab:CreateButton({
 			Title = "Noclip Status",
 			Content = active and "Noclip Enabled" or "Noclip Disabled",
 			Duration = 2.5,
+			Image = nil
+		})
+	end,
+})
+
+MainTab:CreateButton({
+	Name = "🖱️ TP Touch (Toggle)",
+	Callback = function()
+		local active = TPTouch.Toggle()
+		Rayfield:Notify({
+			Title = "TP Touch",
+			Content = active
+				and "Enabled — tap / click anywhere to teleport to it"
+				or "Disabled",
+			Duration = 3,
 			Image = nil
 		})
 	end,
