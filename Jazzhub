@@ -6,7 +6,7 @@ local LocalPlayer = Players.LocalPlayer
 local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 
 local KeyLink = "https://lootdest.org/s?jr9kjF4t"
-local ValidKeys = { "Jazzhubkeynumber1" } -- Replace with your actual key(s) or a RAW URL if GrabKeyFromSite = true
+local ValidKeys = { "Jazzhubkeynumber1" }
 local AutoCopyKey = true
 
 local function copyToClipboard(text: string, label: string)
@@ -36,7 +36,7 @@ end
 
 local Window = Rayfield:CreateWindow({
 	Name = "🎷Jazzhub Universal🎷",
-	Icon = 0, -- Can use Lucide Icons (string) or Roblox Image (number). 0 for none.
+	Icon = 0,
 	LoadingTitle = "Rayfield Interface Suite",
 	LoadingSubtitle = "by Jazz",
 	ShowText = "Rayfield",
@@ -55,7 +55,7 @@ local Window = Rayfield:CreateWindow({
 
 	Discord = {
 		Enabled = true,
-		Invite = "Jazzhub", -- Do not include Discord.gg/
+		Invite = "Jazzhub",
 		RememberJoins = true
 	},
 
@@ -66,12 +66,14 @@ local Window = Rayfield:CreateWindow({
 		Note = "Get your key here: " .. KeyLink,
 		FileName = "JazzhubKeyFile",
 		SaveKey = true,
-		GrabKeyFromSite = true, -- Set to true if Key contains a RAW text link (e.g. Pastebin/GitHub raw)
-		Key = Jazzhubkeynumber1
+		GrabKeyFromSite = true,
+		Key = "Jazzhubkeynumber1"
 	}
 })
 
--- Self-contained Fly Controller
+-- =========================================================
+-- SELF-CONTAINED FLY CONTROLLER
+-- =========================================================
 local Fly = {
 	Enabled = false,
 	Speed = 60,
@@ -166,7 +168,6 @@ function Fly.SetEnabled(state: boolean)
 		local moveDir = hum.MoveDirection
 		local flyVelocity = Vector3.zero
 
-		-- Convert world MoveDirection into camera-relative movement
 		local camFlatForward = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
 		if camFlatForward.Magnitude > 0 then
 			camFlatForward = camFlatForward.Unit
@@ -179,12 +180,10 @@ function Fly.SetEnabled(state: boolean)
 		local forwardAmount = camFlatForward:Dot(moveDir)
 		local rightAmount = camFlatRight:Dot(moveDir)
 
-		-- Fly along camera look vector when moving forward, or flat horizontal when strafing/backing up
 		local wishDir = (camera.CFrame.LookVector * math.max(forwardAmount, 0))
 			+ (camFlatForward * math.min(forwardAmount, 0))
 			+ (camFlatRight * rightAmount)
 
-		-- Optional Space / LeftControl vertical adjustment while flying
 		if not UserInputService:GetFocusedTextBox() then
 			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
 				wishDir += Vector3.yAxis
@@ -213,11 +212,146 @@ function Fly.SetSpeed(newSpeed: number)
 	return Fly.Speed
 end
 
--- Reset flight cleanly on respawn
+-- =========================================================
+-- SELF-CONTAINED NOCLIP CONTROLLER
+-- =========================================================
+local Noclip = {
+	Enabled = false,
+	Connection = nil,
+}
+
+local function setCharacterCollide(state: boolean)
+	local character = LocalPlayer.Character
+	if not character then return end
+	for _, part in ipairs(character:GetDescendants()) do
+		if part:IsA("BasePart") and part.CanCollide ~= state then
+			part.CanCollide = state
+		end
+	end
+end
+
+function Noclip.SetEnabled(state: boolean)
+	Noclip.Enabled = state
+
+	if Noclip.Connection then
+		Noclip.Connection:Disconnect()
+		Noclip.Connection = nil
+	end
+
+	if not state then
+		setCharacterCollide(true)
+		return
+	end
+
+	setCharacterCollide(false)
+
+	Noclip.Connection = RunService.Stepped:Connect(function()
+		if not Noclip.Enabled then return end
+
+		local character = LocalPlayer.Character
+		if not character then return end
+
+		for _, part in ipairs(character:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.CanCollide = false
+			end
+		end
+	end)
+end
+
+function Noclip.Toggle()
+	Noclip.SetEnabled(not Noclip.Enabled)
+	return Noclip.Enabled
+end
+
+-- =========================================================
+-- SELF-CONTAINED WALKSPEED CONTROLLER
+-- Persists across respawns and survives game-side re-application
+-- =========================================================
+local WalkSpeed = {
+	Enabled = true,       -- master switch
+	Boosted = false,      -- fast toggle state
+	BaseValue = 16,       -- normal speed (slider)
+	BoostValue = 100,     -- fast speed (toggle button)
+	Connection = nil,
+}
+
+function WalkSpeed.Apply()
+	local character = LocalPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+
+	if not WalkSpeed.Enabled then
+		-- Leave it alone / restore base
+		humanoid.WalkSpeed = WalkSpeed.BaseValue
+		return
+	end
+
+	humanoid.WalkSpeed = WalkSpeed.Boosted and WalkSpeed.BoostValue or WalkSpeed.BaseValue
+end
+
+function WalkSpeed.SetEnabled(state: boolean)
+	WalkSpeed.Enabled = state
+	WalkSpeed.Apply()
+
+	-- Turn off any existing enforcement loop
+	if WalkSpeed.Connection then
+		WalkSpeed.Connection:Disconnect()
+		WalkSpeed.Connection = nil
+	end
+
+	if not state then return end
+
+	-- Re-enforce every frame (games sometimes reset WalkSpeed after effects)
+	WalkSpeed.Connection = RunService.Stepped:Connect(function()
+		if not WalkSpeed.Enabled then return end
+		local character = LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not humanoid then return end
+		local desired = WalkSpeed.Boosted and WalkSpeed.BoostValue or WalkSpeed.BaseValue
+		if humanoid.WalkSpeed ~= desired then
+			humanoid.WalkSpeed = desired
+		end
+	end)
+end
+
+function WalkSpeed.SetBase(value: number)
+	WalkSpeed.BaseValue = math.clamp(tonumber(value) or WalkSpeed.BaseValue, 0, 500)
+	WalkSpeed.Apply()
+	return WalkSpeed.BaseValue
+end
+
+function WalkSpeed.SetBoost(value: number)
+	WalkSpeed.BoostValue = math.clamp(tonumber(value) or WalkSpeed.BoostValue, 1, 500)
+	WalkSpeed.Apply()
+	return WalkSpeed.BoostValue
+end
+
+function WalkSpeed.ToggleBoost()
+	WalkSpeed.Boosted = not WalkSpeed.Boosted
+	WalkSpeed.Apply()
+	return WalkSpeed.Boosted
+end
+
+-- Start enforcement loop immediately
+WalkSpeed.SetEnabled(true)
+
+-- =========================================================
+-- Respawn handling — reapply everything
+-- =========================================================
 LocalPlayer.CharacterAdded:Connect(function()
 	Fly.SetEnabled(false)
+	if Noclip.Enabled then
+		Noclip.SetEnabled(true)
+	end
+	-- WalkSpeed re-applies via its Stepped loop, but do it once too for immediate effect
+	task.wait(0.1)
+	WalkSpeed.Apply()
 end)
 
+-- =========================================================
+-- UI
+-- =========================================================
 local MainTab = Window:CreateTab("🪽fly🪽", nil)
 MainTab:CreateSection("Games script that works")
 
@@ -243,6 +377,32 @@ MainTab:CreateButton({
 		Rayfield:Notify({
 			Title = "Fly Status",
 			Content = active and ("Fly Enabled (Speed: " .. tostring(Fly.Speed) .. ")") or "Fly Disabled",
+			Duration = 2.5,
+			Image = nil
+		})
+	end,
+})
+
+MainTab:CreateButton({
+	Name = "👻 Noclip (Toggle)",
+	Callback = function()
+		local active = Noclip.Toggle()
+		Rayfield:Notify({
+			Title = "Noclip Status",
+			Content = active and "Noclip Enabled" or "Noclip Disabled",
+			Duration = 2.5,
+			Image = nil
+		})
+	end,
+})
+
+MainTab:CreateButton({
+	Name = "🏃 Fast WalkSpeed (Toggle)",
+	Callback = function()
+		local active = WalkSpeed.ToggleBoost()
+		Rayfield:Notify({
+			Title = "WalkSpeed",
+			Content = active and ("Boost Enabled (" .. tostring(WalkSpeed.BoostValue) .. ")") or ("Boost Disabled (" .. tostring(WalkSpeed.BaseValue) .. ")"),
 			Duration = 2.5,
 			Image = nil
 		})
@@ -285,10 +445,18 @@ MainTab:CreateSlider({
 	CurrentValue = 16,
 	Flag = "Slider1",
 	Callback = function(Value)
-		local character = LocalPlayer.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			humanoid.WalkSpeed = Value
-		end
+		WalkSpeed.SetBase(Value)
+	end,
+})
+
+MainTab:CreateSlider({
+	Name = "Fast WalkSpeed Value",
+	Range = {20, 500},
+	Increment = 5,
+	Suffix = "Speed",
+	CurrentValue = 100,
+	Flag = "WalkBoostSlider",
+	Callback = function(Value)
+		WalkSpeed.SetBoost(Value)
 	end,
 })
